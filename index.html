@@ -116,8 +116,16 @@
   <!-- 사이드 패널 -->
   <div class="side-panel">
     <div class="panel-box">
+      <h3>다음 블록</h3>
+      <canvas id="nextCanvas" width="70" height="70"></canvas>
+    </div>
+    <div class="panel-box">
       <h3>점수</h3>
       <div class="value" id="scoreDisplay">0</div>
+    </div>
+    <div class="panel-box">
+      <h3>최고 점수</h3>
+      <div class="value" id="highScoreDisplay">0</div>
     </div>
     <div class="panel-box">
       <h3>레벨</h3>
@@ -184,17 +192,24 @@ const PIECE_TYPES = Object.keys(SHAPES);  // ['I','O','T','S','Z','L','J']
 const canvas = document.getElementById('gameCanvas');
 const ctx    = canvas.getContext('2d');
 
+// 다음 블록 미리보기용 70x70 캔버스
+const nextCanvas = document.getElementById('nextCanvas');
+const nextCtx    = nextCanvas.getContext('2d');
+const NEXT_BLOCK_SIZE = 16; // 미리보기 칸 크기(작게 표시)
+
 // ============================================================
 //  ■ 게임 상태 변수
 // ============================================================
 let board        = [];          // 2D 배열: null = 빈칸, 색상 문자열 = 블록
 let currentPiece = null;        // 현재 떨어지는 블록 { shape, color, x, y }
+let nextPiece    = null;        // 다음에 나올 블록 { shape, color }
 let score        = 0;
 let level        = 1;
 let linesCleared = 0;
 let gameOver     = false;
 let lastTime     = 0;
 let dropInterval = 1000;        // ms — 자동 하강 간격 (레벨에 따라 줄어듦)
+let highScore    = Number(localStorage.getItem('tetrisHighScore')) || 0; // 최고 점수(로컬 저장)
 
 // ============================================================
 //  ■ 단일 블록 그리기 헬퍼 — 이미 완성되어 있습니다
@@ -225,19 +240,68 @@ function initBoard() {
 }
 
 // ============================================================
-//  2. createPiece(): 랜덤 블록을 생성해 currentPiece에 할당
+//  헬퍼: 랜덤 블록 하나를 { shape, color } 형태로 생성
+// ============================================================
+function randomPiece() {
+  const type = PIECE_TYPES[Math.floor(Math.random() * PIECE_TYPES.length)];
+  return { shape: SHAPES[type], color: COLORS[type] };
+}
+
+// ============================================================
+//  2. createPiece(): nextPiece를 currentPiece로 올리고 새 nextPiece 생성
 // ============================================================
 function createPiece() {
-  // PIECE_TYPES 중 랜덤으로 하나 선택
-  const type = PIECE_TYPES[Math.floor(Math.random() * PIECE_TYPES.length)];
-  const shape = SHAPES[type];
+  // 다음 블록이 아직 없으면(게임 시작 시) 새로 만들어줌
+  if (!nextPiece) {
+    nextPiece = randomPiece();
+  }
 
+  // 대기 중이던 nextPiece를 현재 블록으로 승격
+  const piece = nextPiece;
   currentPiece = {
-    shape: shape,
-    color: COLORS[type],
-    x: Math.floor((COLS - shape[0].length) / 2), // 보드 가로 중앙 정렬
+    shape: piece.shape,
+    color: piece.color,
+    x: Math.floor((COLS - piece.shape[0].length) / 2), // 보드 가로 중앙 정렬
     y: 0 // 맨 위에서 시작
   };
+
+  // 새로운 다음 블록을 미리 뽑아둠
+  nextPiece = randomPiece();
+
+  drawNextPiece(); // 미리보기 캔버스 갱신
+}
+
+// ============================================================
+//  drawNextPiece(): 70x70 캔버스에 다음 블록 미리보기 그리기
+// ============================================================
+function drawNextPiece() {
+  // 배경 초기화
+  nextCtx.fillStyle = '#1e293b';
+  nextCtx.fillRect(0, 0, nextCanvas.width, nextCanvas.height);
+
+  if (!nextPiece) return;
+
+  const { shape, color } = nextPiece;
+  const rows = shape.length;
+  const cols = shape[0].length;
+
+  // 블록을 캔버스 중앙에 오도록 오프셋 계산
+  const offsetX = (nextCanvas.width  - cols * NEXT_BLOCK_SIZE) / 2;
+  const offsetY = (nextCanvas.height - rows * NEXT_BLOCK_SIZE) / 2;
+
+  nextCtx.fillStyle = color;
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      if (shape[r][c] === 1) {
+        nextCtx.fillRect(
+          offsetX + c * NEXT_BLOCK_SIZE,
+          offsetY + r * NEXT_BLOCK_SIZE,
+          NEXT_BLOCK_SIZE - 1,
+          NEXT_BLOCK_SIZE - 1
+        );
+      }
+    }
+  }
 }
 
 // ============================================================
@@ -340,10 +404,16 @@ function clearLines() {
     linesCleared += clearedCount;
     level = Math.floor(linesCleared / 10) + 1;
 
-    // 레벨이 오를수록 하강 속도 증가 (최소 100ms)
+    // 레벨이 오를수록 하강 속도 증가 (1000ms → 최소 100ms)
     dropInterval = Math.max(100, 1000 - (level - 1) * 100);
 
-    updateUI(); // 점수/레벨/라인 화면 갱신
+    // 최고 점수 갱신 및 로컬 저장
+    if (score > highScore) {
+      highScore = score;
+      localStorage.setItem('tetrisHighScore', highScore);
+    }
+
+    updateUI(); // 점수/레벨/라인/최고점수 화면 갱신
   }
 }
 
@@ -422,7 +492,7 @@ document.addEventListener('keydown', (e) => {
       } else {
         placePiece();   // 보드에 고정
         clearLines();   // 꽉 찬 줄 제거
-        createPiece();  // 새 블록 생성
+        createPiece();  // nextPiece를 currentPiece로 승격 + 새 nextPiece 생성
 
         // 새 블록도 바로 충돌하면 게임 오버
         if (isCollision(currentPiece, 0, 0)) {
@@ -460,7 +530,7 @@ function gameLoop(timestamp) {
     if (!isCollision(currentPiece, 0, 1)) {
       currentPiece.y += 1;
     } else {
-      // 충돌이면 블록 고정 → 줄 제거 → 새 블록 생성
+      // 충돌이면 블록 고정 → 줄 제거 → nextPiece를 currentPiece로 승격
       placePiece();
       clearLines();
       createPiece();
@@ -485,6 +555,7 @@ function updateUI() {
   document.getElementById('scoreDisplay').textContent = score;
   document.getElementById('levelDisplay').textContent = level;
   document.getElementById('linesDisplay').textContent = linesCleared;
+  document.getElementById('highScoreDisplay').textContent = highScore; // 최고 점수 표시
 }
 
 // ============================================================
@@ -498,8 +569,9 @@ function startGame() {
   gameOver     = false;
   dropInterval = 1000;
   lastTime     = 0;
+  nextPiece    = null; // 다음 블록도 새로 뽑도록 초기화
 
-  createPiece();
+  createPiece(); // currentPiece 설정 + nextPiece 생성 + 미리보기 갱신
   updateUI();
 
   document.getElementById('overlay').classList.remove('show');
